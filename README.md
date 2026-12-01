@@ -1,8 +1,9 @@
 # UN Minecraft status monitor
 
 This small external monitor keeps the four game entries on
-`status.unmcserver.com` in one of three states using the public
-MinecraftStatus.com Java/Bedrock protocol API:
+`status.unmcserver.com` in one of three states. Java entries use the public
+MinecraftStatus.com Java protocol API. Bedrock entries call NetherNet signaling
+directly (see below), because Bedrock 26.60+ no longer answers RakNet pings:
 
 - **Operational:** two consecutive protocol probes are online and below the
   configured latency threshold.
@@ -10,15 +11,34 @@ MinecraftStatus.com Java/Bedrock protocol API:
 - **Downtime:** two consecutive probes cannot obtain a valid Minecraft protocol
   response from the target.
 
-The thresholds are intentionally calibrated to the external
-MinecraftStatus.com protocol probe rather than presented as player-side ping:
+The thresholds are calibrated to each probe rather than presented as
+player-side ping:
 
-| Entry | Threshold |
-| --- | ---: |
-| Bedrock Beijing | 250 ms |
-| Bedrock Los Angeles | 500 ms |
-| Java Beijing | 450 ms |
-| Java Los Angeles | 900 ms |
+| Entry | Probe | Threshold |
+| --- | --- | ---: |
+| Bedrock Beijing | `GET https://playbe.unmcserver.com:26666/v1/join` | 1500 ms |
+| Bedrock Los Angeles | `GET https://la.playbe.unmcserver.com:26666/v1/join` | 1500 ms |
+| Java Beijing | MinecraftStatus.com Java status handshake | 450 ms |
+| Java Los Angeles | MinecraftStatus.com Java status handshake | 900 ms |
+
+## Bedrock (NetherNet, since 2026-11-30)
+
+Since Bedrock 26.60 the client first asks the server over HTTPS how to connect
+(`GET /v1/join`, Mojang's NetherNet HTTP signaling), then plays over WebRTC/UDP.
+Both Bedrock entries are served by the Los Angeles server's NGINX on TCP 26666:
+
+- `playbe.unmcserver.com` forwards signaling to the Beijing BDS by IP (so JD
+  Cloud's block on unregistered domains never sees the domain); game UDP then
+  goes straight to Beijing.
+- `la.playbe.unmcserver.com` forwards signaling the same way but rewrites the
+  Beijing IP in the SDP answer to the Los Angeles IP; game UDP
+  (49152-49200, the BDS `server-udp-ports` range) is relayed by NGINX stream.
+
+The monitor requests `/v1/join` exactly as a player's client does. An entry is
+online when that returns the server's JSON (`name`, `version`, `protocol`, …).
+Latency is the request time after the TLS handshake, i.e. the round trip through
+the entry to Beijing and back; it is normally about 500 ms from the US.
+This checks signaling only — it cannot prove the game UDP path.
 
 GitHub Actions runs the monitor every five minutes and takes two samples two
 minutes apart. A Better Stack team-scoped Uptime API token is stored only as the
